@@ -1,0 +1,1472 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>우리 반 마음 기록장 — 학급 문답 다이어리</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Gowun Batang & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            serif: ['"Gowun Batang"', 'serif'],
+            sans: ['"Noto Sans KR"', 'sans-serif'],
+          },
+          colors: {
+            paper: '#FAF7F2',
+            paperDark: '#F2ECE1',
+            ink: '#3A352F',
+            inkMuted: '#7C746A',
+            accent: '#C87D55',
+            accentHover: '#B06A44',
+            sage: '#6B8A7A',
+            sageLight: '#EBF1ED',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    .diary-bg {
+      background-color: #FAF7F2;
+      background-image:
+        linear-gradient(to right, rgba(160, 145, 125, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(160, 145, 125, 0.08) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    .lined-textarea {
+      background-image: repeating-linear-gradient(
+        transparent,
+        transparent 35px,
+        #E6DEC8 35px,
+        #E6DEC8 36px
+      );
+      line-height: 36px;
+      padding-top: 2px;
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #D7CEC0; border-radius: 9999px; }
+
+    .fade-in { animation: fadeIn 0.25s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="diary-bg text-ink font-sans min-h-screen flex flex-col selection:bg-accent/20">
+
+  <!-- 상단 네비게이션 바 -->
+  <header class="sticky top-0 z-30 bg-paper/90 backdrop-blur-md border-b border-[#E8E0D2]">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+      <button onclick="goHome()" class="flex items-center gap-2.5 group focus:outline-none">
+        <span class="w-9 h-9 rounded-xl bg-accent/15 text-accent flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition">
+          📒
+        </span>
+        <div class="text-left">
+          <h1 class="font-serif font-bold text-lg leading-tight text-ink">우리 반 마음 기록장</h1>
+          <p id="headerSubtitle" class="text-xs text-inkMuted">서로의 생각을 담는 조용한 다이어리</p>
+        </div>
+      </button>
+
+      <div id="headerActions" class="flex items-center gap-2"></div>
+    </div>
+  </header>
+
+  <!-- 메인 콘텐츠 영역 -->
+  <main id="app" class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8"></main>
+
+  <!-- 푸터 (맨 하단 '우리'를 5번 연속 클릭 시 새 학급 개설) -->
+  <footer class="py-5 text-center text-xs text-inkMuted border-t border-[#E8E0D2]/60 mt-auto">
+    <span id="secretTrigger" onclick="handleSecretClick()" class="select-none cursor-default">우리</span> 반 마음 기록장 · 태블릿 &amp; PC 최적화 · 데이터는 브라우저 및 연동된 구글 시트에 보관됩니다.
+  </footer>
+
+  <!-- 토스트 알림 컨테이너 -->
+  <div id="toastContainer" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- 공용 모달 컨테이너 -->
+  <div id="modalOverlay" class="fixed inset-0 bg-ink/40 backdrop-blur-xs z-40 hidden items-center justify-center p-4">
+    <div id="modalContent" class="bg-white rounded-3xl shadow-xl border border-[#E8E0D2] max-w-lg w-full p-6 sm:p-7 fade-in max-h-[90vh] overflow-y-auto"></div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. 초기 상수 및 기본 데이터
+    // =========================================================================
+    const STORAGE_KEY = 'class_qa_diary_v3';
+    const SHEET_URL_KEY = 'class_qa_diary_sheet_url';
+    const EMOJI_OPTIONS = ['😊', '🥰', '😂', '🥹', '🤔', '🔥', '🌟', '🙏', '💪', '🌿', '🎉', '❤️'];
+
+    // 숨겨진 '새 학급 개설' 트리거 상태
+    let secretClickCount = 0;
+    let secretClickTimer = null;
+
+    function handleSecretClick() {
+      secretClickCount += 1;
+      clearTimeout(secretClickTimer);
+
+      if (secretClickCount >= 5) {
+        secretClickCount = 0;
+        openCreateClassModal();
+        return;
+      }
+
+      secretClickTimer = setTimeout(() => {
+        secretClickCount = 0;
+      }, 2000);
+    }
+
+    const defaultData = {
+      classes: []
+    };
+
+    let state = {
+      data: loadData(),
+      view: 'landing', // 'landing' | 'student' | 'teacher'
+      currentClassCode: null,
+      currentStudentId: null,
+      studentTab: 'my', // 'my' | 'public'
+      teacherTab: 'questions', // 'questions' | 'answers' | 'students' | 'settings'
+      activeAnswerQuestionId: null,
+      filterQuestionId: 'all',
+      isSyncing: false
+    };
+
+    // URL 파라미터(?sheet=...)로 연동 주소를 자동 인식 (학생 태블릿 배포용)
+    function initSheetUrlFromQuery() {
+      const params = new URLSearchParams(window.location.search);
+      const sheetParam = params.get('sheet');
+      if (sheetParam && sheetParam.startsWith('https://script.google.com/')) {
+        localStorage.setItem(SHEET_URL_KEY, sheetParam.trim());
+      }
+    }
+    initSheetUrlFromQuery();
+
+    function getGlobalSheetUrl() {
+      return localStorage.getItem(SHEET_URL_KEY) || '';
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultData));
+          return JSON.parse(JSON.stringify(defaultData));
+        }
+        return JSON.parse(raw);
+      } catch (e) {
+        return JSON.parse(JSON.stringify(defaultData));
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+      } catch (e) {
+        showToast('저장 공간이 부족하거나 저장에 실패했습니다.', 'error');
+      }
+    }
+
+    function getCurrentClass() {
+      return state.data.classes.find(c => c.code === state.currentClassCode) || null;
+    }
+
+    function getCurrentStudent() {
+      const cls = getCurrentClass();
+      if (!cls) return null;
+      return cls.students.find(s => s.id === state.currentStudentId) || null;
+    }
+
+    // 중복 없는 4자리 숫자 학급 코드 생성
+    function generateClassCode() {
+      const existing = new Set(state.data.classes.map(c => c.code));
+      for (let attempt = 0; attempt < 100; attempt++) {
+        let code = '';
+        for (let i = 0; i < 4; i++) code += Math.floor(Math.random() * 10);
+        if (!existing.has(code)) return code;
+      }
+      return String(Math.floor(1000 + Math.random() * 9000));
+    }
+
+    function generateId(prefix) {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    }
+
+    function formatNow() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      return `${y}-${m}-${d} ${hh}:${mm}`;
+    }
+
+    function esc(str) {
+      if (str === undefined || str === null) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // =========================================================================
+    // 2. 토스트 알림 & 모달 유틸
+    // =========================================================================
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      const bg = type === 'error' ? 'bg-rose-600 text-white' : (type === 'info' ? 'bg-sage text-white' : 'bg-ink text-paper');
+      toast.className = `${bg} px-5 py-3 rounded-2xl shadow-lg text-sm font-medium fade-in flex items-center gap-2 pointer-events-auto`;
+      toast.innerHTML = `<span>${type === 'error' ? '⚠️' : (type === 'info' ? '🔄' : '✨')}</span><span>${esc(message)}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 250);
+      }, 3000);
+    }
+
+    function openModal(html) {
+      document.getElementById('modalContent').innerHTML = html;
+      const overlay = document.getElementById('modalOverlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function closeModal() {
+      const overlay = document.getElementById('modalOverlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+
+    document.getElementById('modalOverlay').addEventListener('click', (e) => {
+      if (e.target.id === 'modalOverlay') closeModal();
+    });
+
+    function goHome() {
+      state.view = 'landing';
+      state.currentClassCode = null;
+      state.currentStudentId = null;
+      state.activeAnswerQuestionId = null;
+      render();
+    }
+
+    // =========================================================================
+    // 3. 구글 시트 양방향 연동 (POST 쓰기 + GET 읽기)
+    // =========================================================================
+    async function sendToSheet(cls, action, data) {
+      const url = (cls && cls.sheetWebhookUrl) ? cls.sheetWebhookUrl.trim() : getGlobalSheetUrl();
+      if (!url) return false;
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, data })
+        });
+        return true;
+      } catch (e) {
+        console.warn('구글 시트 전송 실패:', e);
+        return false;
+      }
+    }
+
+    async function loadClassFromSheet(code, explicitUrl) {
+      const url = (explicitUrl || getGlobalSheetUrl() || '').trim();
+      if (!url) return null;
+      try {
+        const res = await fetch(`${url}?action=load&code=${encodeURIComponent(code)}`);
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (json && json.result === 'success' && json.data) {
+          const loaded = json.data;
+          loaded.sheetWebhookUrl = url;
+          const idx = state.data.classes.findIndex(c => c.code === loaded.code);
+          if (idx >= 0) state.data.classes[idx] = loaded;
+          else state.data.classes.push(loaded);
+          saveData();
+          return loaded;
+        }
+      } catch (e) {
+        console.warn('구글 시트 조회 실패:', e);
+      }
+      return null;
+    }
+
+    async function syncToGoogleSheet(cls, student, question, answer) {
+      await sendToSheet(cls, 'save_answer', {
+        classCode: cls.code,
+        className: cls.name,
+        studentNumber: student.number,
+        studentName: student.name,
+        questionId: question.id,
+        questionText: question.text,
+        answerText: answer.text,
+        emoji: answer.emoji,
+        updatedAt: answer.updatedAt,
+        isPublic: answer.isPublic ? '공개' : '비공개'
+      });
+    }
+
+    async function syncAllToGoogleSheet() {
+      const cls = getCurrentClass();
+      if (!cls || !cls.sheetWebhookUrl || !cls.sheetWebhookUrl.trim()) {
+        showToast('먼저 Apps Script Web App URL을 저장해주세요.', 'error');
+        return;
+      }
+      const answersPayload = cls.answers.map(a => {
+        const stu = cls.students.find(s => s.id === a.studentId);
+        const q = cls.questions.find(item => item.id === a.questionId);
+        return {
+          classCode: cls.code,
+          className: cls.name,
+          studentNumber: stu ? stu.number : '',
+          studentName: stu ? stu.name : '',
+          questionId: a.questionId,
+          questionText: q ? q.text : '',
+          answerText: a.text,
+          emoji: a.emoji,
+          updatedAt: a.updatedAt,
+          isPublic: a.isPublic ? '공개' : '비공개'
+        };
+      });
+
+      showToast('구글 시트로 전체 데이터를 전송 중입니다...', 'info');
+      await sendToSheet(cls, 'sync_all', {
+        classInfo: {
+          code: cls.code,
+          name: cls.name,
+          adminPin: cls.adminPin,
+          sheetWebhookUrl: cls.sheetWebhookUrl
+        },
+        students: cls.students,
+        questions: cls.questions,
+        answers: answersPayload
+      });
+      showToast('모든 데이터(학급·학생·질문·답변)를 구글 시트로 전송했습니다!');
+    }
+
+    async function refreshCurrentClassFromSheet() {
+      const cls = getCurrentClass();
+      if (!cls) return;
+      const url = cls.sheetWebhookUrl || getGlobalSheetUrl();
+      if (!url) {
+        showToast('연동된 구글 시트 URL이 없습니다.', 'error');
+        return;
+      }
+      showToast('구글 시트에서 최신 데이터를 불러오는 중...', 'info');
+      const loaded = await loadClassFromSheet(cls.code, url);
+      if (loaded) {
+        showToast('최신 데이터를 불러왔습니다!');
+        render();
+      } else {
+        showToast('시트에서 데이터를 불러오지 못했습니다. URL과 배포 권한을 확인해주세요.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 4. 메인 렌더링 분기
+    // =========================================================================
+    function render() {
+      renderHeader();
+      const app = document.getElementById('app');
+      if (state.view === 'landing') {
+        app.innerHTML = renderLandingView();
+      } else if (state.view === 'student') {
+        app.innerHTML = renderStudentView();
+      } else if (state.view === 'teacher') {
+        app.innerHTML = renderTeacherView();
+      }
+    }
+
+    function renderHeader() {
+      const subtitle = document.getElementById('headerSubtitle');
+      const actions = document.getElementById('headerActions');
+      const cls = getCurrentClass();
+
+      if (state.view === 'landing') {
+        subtitle.textContent = '서로의 생각을 담는 조용한 다이어리';
+        actions.innerHTML = '';
+      } else if (state.view === 'student' && cls) {
+        const stu = getCurrentStudent();
+        subtitle.textContent = `${cls.name} · ${stu ? `${stu.number}번 ${stu.name}` : ''}`;
+        actions.innerHTML = `
+          ${(cls.sheetWebhookUrl || getGlobalSheetUrl()) ? `
+            <button onclick="refreshCurrentClassFromSheet()" class="px-3 py-2 rounded-xl bg-white border border-[#E2D9C8] hover:border-sage text-xs font-semibold text-sage transition" title="새 질문 불러오기">
+              🔄 새로고침
+            </button>
+          ` : ''}
+          <button onclick="goHome()" class="px-3.5 py-2 rounded-xl bg-paperDark hover:bg-[#E8DEC9] text-sm font-medium text-ink transition">
+            나가기
+          </button>
+        `;
+      } else if (state.view === 'teacher' && cls) {
+        subtitle.textContent = `교사 관리 모드 · 코드 ${cls.code}`;
+        actions.innerHTML = `
+          <span class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sageLight text-sage text-xs font-semibold">
+            학급코드: ${esc(cls.code)}
+          </span>
+          <button onclick="goHome()" class="px-3.5 py-2 rounded-xl bg-paperDark hover:bg-[#E8DEC9] text-sm font-medium text-ink transition">
+            나가기
+          </button>
+        `;
+      }
+    }
+
+    // =========================================================================
+    // 5. 랜딩 (로그인) 화면
+    // =========================================================================
+    function renderLandingView() {
+      const hasSheetUrl = !!getGlobalSheetUrl();
+      return `
+        <div class="fade-in max-w-4xl mx-auto">
+          <div class="text-center mb-8 sm:mb-10">
+            <span class="inline-block px-3.5 py-1 rounded-full bg-accent/10 text-accent text-xs font-semibold tracking-wide mb-3">
+              태블릿 &amp; PC 최적화 학급 문답장
+            </span>
+            <h2 class="font-serif text-3xl sm:text-4xl font-bold text-ink leading-snug mb-3">
+              오늘의 질문에,<br class="sm:hidden" /> 우리들의 마음을 남겨요
+            </h2>
+            <p class="text-sm sm:text-base text-inkMuted max-w-lg mx-auto">
+              선생님이 건네는 질문에 나만의 생각과 이모지를 기록해보세요.<br class="hidden sm:inline" />
+              모든 기록은 소중한 추억으로 차곡차곡 저장됩니다.
+            </p>
+            ${hasSheetUrl ? `
+              <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sageLight text-sage text-xs font-semibold">
+                ✅ 구글 시트 실시간 연동 활성화됨
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="grid md:grid-cols-2 gap-6 items-stretch">
+            <!-- 학생 입장: 학급 코드 + 번호 + 이름 -->
+            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-[#E8E0D2] flex flex-col justify-between">
+              <div>
+                <div class="flex items-center gap-3 mb-5">
+                  <div class="w-11 h-11 rounded-2xl bg-sageLight text-sage flex items-center justify-center text-xl">
+                    ✏️
+                  </div>
+                  <div>
+                    <h3 class="font-serif text-xl font-bold">학생으로 입장</h3>
+                    <p class="text-xs text-inkMuted">학급 코드, 번호, 이름을 모두 입력하세요</p>
+                  </div>
+                </div>
+
+                <form onsubmit="handleStudentLogin(event)" class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-semibold text-inkMuted mb-1.5">학급 코드 (4자리 숫자)</label>
+                    <input id="stuClassCode" type="text" inputmode="numeric" maxlength="4" placeholder="선생님이 알려준 4자리 코드"
+                      class="w-full px-4 py-3.5 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:bg-white focus:outline-none text-base tracking-widest font-semibold" required />
+                  </div>
+                  <div class="grid grid-cols-3 gap-3">
+                    <div class="col-span-1">
+                      <label class="block text-xs font-semibold text-inkMuted mb-1.5">번호</label>
+                      <input id="stuNumber" type="number" inputmode="numeric" min="1" placeholder="예: 1"
+                        class="w-full px-3.5 py-3.5 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:bg-white focus:outline-none text-base font-semibold text-center" required />
+                    </div>
+                    <div class="col-span-2">
+                      <label class="block text-xs font-semibold text-inkMuted mb-1.5">이름</label>
+                      <input id="stuName" type="text" placeholder="내 이름 입력"
+                        class="w-full px-4 py-3.5 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:bg-white focus:outline-none text-base" required />
+                    </div>
+                  </div>
+                  <button type="submit"
+                    class="w-full py-3.5 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold text-base shadow-sm transition active:scale-[0.99]">
+                    내 기록장 열기
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <!-- 교사 입장 -->
+            <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-[#E8E0D2] flex flex-col justify-between">
+              <div>
+                <div class="flex items-center gap-3 mb-5">
+                  <div class="w-11 h-11 rounded-2xl bg-accent/10 text-accent flex items-center justify-center text-xl">
+                    🔑
+                  </div>
+                  <div>
+                    <h3 class="font-serif text-xl font-bold">선생님 관리 페이지</h3>
+                    <p class="text-xs text-inkMuted">학급 코드와 관리자 비밀번호로 접속하세요</p>
+                  </div>
+                </div>
+
+                <form onsubmit="handleTeacherLogin(event)" class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-semibold text-inkMuted mb-1.5">학급 코드 (4자리 숫자)</label>
+                    <input id="tchClassCode" type="text" inputmode="numeric" maxlength="4" placeholder="4자리 학급 코드"
+                      class="w-full px-4 py-3.5 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:bg-white focus:outline-none text-base tracking-widest font-semibold" required />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-inkMuted mb-1.5">관리자 비밀번호</label>
+                    <input id="tchPin" type="password" placeholder="학급 개설 시 설정한 비밀번호"
+                      class="w-full px-4 py-3.5 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:bg-white focus:outline-none text-base" required />
+                  </div>
+                  <button type="submit"
+                    class="w-full py-3.5 rounded-2xl bg-ink hover:bg-[#2B2722] text-white font-semibold text-base shadow-sm transition active:scale-[0.99]">
+                    학급 관리하기
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    async function handleStudentLogin(e) {
+      e.preventDefault();
+      const code = document.getElementById('stuClassCode').value.trim();
+      const number = Number(document.getElementById('stuNumber').value);
+      const name = document.getElementById('stuName').value.trim();
+
+      let cls = state.data.classes.find(c => c.code === code);
+      // 시트 URL이 연결되어 있으면 최신 학급 데이터를 시트에서 조회
+      const globalUrl = getGlobalSheetUrl();
+      if (globalUrl) {
+        const fetched = await loadClassFromSheet(code, globalUrl);
+        if (fetched) cls = fetched;
+      }
+
+      if (!cls) {
+        showToast('존재하지 않는 학급 코드입니다.', 'error');
+        return;
+      }
+
+      // 학급 코드 + 번호 + 이름 모두 일치해야 로그인 허용
+      const student = cls.students.find(s => Number(s.number) === number && s.name === name);
+      if (!student) {
+        showToast('번호 또는 이름이 명단과 일치하지 않습니다. 선생님께 확인해주세요.', 'error');
+        return;
+      }
+
+      state.currentClassCode = cls.code;
+      state.currentStudentId = student.id;
+      state.view = 'student';
+      state.studentTab = 'my';
+      state.activeAnswerQuestionId = null;
+      showToast(`${student.number}번 ${student.name} 학생, 반가워요!`);
+      render();
+    }
+
+    async function handleTeacherLogin(e) {
+      e.preventDefault();
+      const code = document.getElementById('tchClassCode').value.trim();
+      const pin = document.getElementById('tchPin').value.trim();
+
+      let cls = state.data.classes.find(c => c.code === code);
+      const globalUrl = getGlobalSheetUrl();
+      if (!cls && globalUrl) {
+        cls = await loadClassFromSheet(code, globalUrl);
+      }
+
+      if (!cls) {
+        showToast('존재하지 않는 학급 코드입니다.', 'error');
+        return;
+      }
+      if (cls.adminPin !== pin) {
+        showToast('관리자 비밀번호가 일치하지 않습니다.', 'error');
+        return;
+      }
+
+      state.currentClassCode = cls.code;
+      state.view = 'teacher';
+      state.teacherTab = 'questions';
+      showToast(`${cls.name} 관리 모드로 입장했습니다.`);
+      render();
+    }
+
+    function openCreateClassModal() {
+      const generatedCode = generateClassCode();
+      openModal(`
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-serif text-xl font-bold">새 학급 개설하기</h3>
+          <button onclick="closeModal()" class="text-inkMuted hover:text-ink text-xl px-2">×</button>
+        </div>
+        <p class="text-sm text-inkMuted mb-5">학급 이름과 교사용 관리자 비밀번호를 입력하면 4자리 학급 코드가 자동 발급됩니다.</p>
+        <form onsubmit="handleCreateClass(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-inkMuted mb-1.5">학급 이름</label>
+            <input id="newClassName" type="text" placeholder="예: 6학년 3반 마음 다이어리"
+              class="w-full px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none" required />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-inkMuted mb-1.5">자동 발급 학급 코드 (4자리 숫자)</label>
+            <input id="newClassCode" type="text" value="${generatedCode}" readonly
+              class="w-full px-4 py-3 rounded-2xl bg-paperDark border border-[#E2D9C8] font-bold tracking-widest text-accent" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-inkMuted mb-1.5">관리자 비밀번호 (선생님 전용)</label>
+            <input id="newClassPin" type="text" placeholder="숫자 또는 문자 4자리 이상"
+              class="w-full px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none" required />
+          </div>
+          <div class="pt-2 flex gap-2">
+            <button type="button" onclick="closeModal()" class="flex-1 py-3 rounded-2xl bg-paperDark text-ink font-medium">취소</button>
+            <button type="submit" class="flex-1 py-3 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold">학급 개설 완료</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function handleCreateClass(e) {
+      e.preventDefault();
+      const name = document.getElementById('newClassName').value.trim();
+      const code = document.getElementById('newClassCode').value.trim();
+      const adminPin = document.getElementById('newClassPin').value.trim();
+      const globalUrl = getGlobalSheetUrl();
+
+      const newCls = {
+        code,
+        name,
+        adminPin,
+        sheetWebhookUrl: globalUrl,
+        students: [],
+        questions: [],
+        answers: []
+      };
+      state.data.classes.push(newCls);
+      saveData();
+      if (globalUrl) {
+        sendToSheet(newCls, 'save_class', {
+          code: newCls.code,
+          name: newCls.name,
+          adminPin: newCls.adminPin,
+          sheetWebhookUrl: globalUrl
+        });
+      }
+      closeModal();
+
+      state.currentClassCode = code;
+      state.view = 'teacher';
+      state.teacherTab = globalUrl ? 'students' : 'settings';
+      showToast(`학급이 개설되었습니다! 코드: ${code}${globalUrl ? '' : ' (구글 시트를 먼저 연결해주세요)'}`);
+      render();
+    }
+
+    // =========================================================================
+    // 6. 학생 화면
+    // =========================================================================
+    function renderStudentView() {
+      const cls = getCurrentClass();
+      const stu = getCurrentStudent();
+      if (!cls || !stu) return '';
+
+      const myAnswers = cls.answers.filter(a => a.studentId === stu.id);
+      const answeredCount = cls.questions.filter(q => myAnswers.some(a => a.questionId === q.id)).length;
+      const totalCount = cls.questions.length;
+      const progress = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+
+      return `
+        <div class="fade-in space-y-6">
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E8E0D2] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p class="text-xs font-semibold text-sage mb-1">${esc(cls.name)}</p>
+              <h2 class="font-serif text-2xl font-bold text-ink">
+                ${stu.number}번 ${esc(stu.name)}의 다이어리
+              </h2>
+            </div>
+            <div class="flex items-center gap-4">
+              <div class="text-right">
+                <p class="text-xs text-inkMuted">나의 기록 현황</p>
+                <p class="text-lg font-bold text-accent">${answeredCount} / ${totalCount} 완료</p>
+              </div>
+              <div class="w-14 h-14 rounded-2xl bg-paper flex items-center justify-center border border-[#E8E0D2] font-bold text-ink text-sm">
+                ${progress}%
+              </div>
+            </div>
+          </div>
+
+          <div class="flex gap-2 bg-paperDark/70 p-1.5 rounded-2xl w-fit">
+            <button onclick="switchStudentTab('my')"
+              class="px-5 py-2.5 rounded-xl text-sm font-semibold transition ${state.studentTab === 'my' ? 'bg-white text-ink shadow-xs' : 'text-inkMuted hover:text-ink'}">
+              ✍️ 질문에 답하기
+            </button>
+            <button onclick="switchStudentTab('public')"
+              class="px-5 py-2.5 rounded-xl text-sm font-semibold transition ${state.studentTab === 'public' ? 'bg-white text-ink shadow-xs' : 'text-inkMuted hover:text-ink'}">
+              🌿 공개된 친구들 이야기
+            </button>
+          </div>
+
+          ${state.studentTab === 'my' ? renderStudentQuestionList(cls, stu) : renderStudentPublicBoard(cls)}
+        </div>
+      `;
+    }
+
+    function switchStudentTab(tab) {
+      state.studentTab = tab;
+      state.activeAnswerQuestionId = null;
+      render();
+    }
+
+    function renderStudentQuestionList(cls, stu) {
+      if (cls.questions.length === 0) {
+        return `
+          <div class="bg-white rounded-3xl p-10 text-center border border-[#E8E0D2]">
+            <p class="text-3xl mb-3">📭</p>
+            <p class="font-serif text-lg font-bold mb-1">아직 등록된 질문이 없어요</p>
+            <p class="text-sm text-inkMuted">선생님이 질문을 올리면 이곳에 나타납니다.</p>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="grid gap-4">
+          ${cls.questions.map((q, idx) => {
+            const ans = cls.answers.find(a => a.questionId === q.id && a.studentId === stu.id);
+            const isEditing = state.activeAnswerQuestionId === q.id;
+            const currentEmoji = ans ? ans.emoji : '😊';
+
+            return `
+              <div class="bg-white rounded-3xl border ${ans ? 'border-sage/40' : 'border-[#E8E0D2]'} shadow-xs overflow-hidden transition">
+                <button onclick="toggleStudentQuestion('${q.id}')" class="w-full text-left p-5 sm:p-6 flex items-start justify-between gap-4 hover:bg-paper/40 transition">
+                  <div class="flex items-start gap-3.5">
+                    <span class="shrink-0 w-8 h-8 rounded-xl ${ans ? 'bg-sageLight text-sage' : 'bg-paperDark text-inkMuted'} flex items-center justify-center text-sm font-bold mt-0.5">
+                      ${ans ? '✓' : idx + 1}
+                    </span>
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2 mb-1">
+                        <span class="text-xs font-semibold ${ans ? 'text-sage' : 'text-accent'}">
+                          ${ans ? '작성 완료' : '아직 작성 전'}
+                        </span>
+                        ${q.isPublic
+                          ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-sageLight text-sage font-medium">학급 공개 질문</span>'
+                          : '<span class="text-[11px] px-2 py-0.5 rounded-full bg-paperDark text-inkMuted font-medium">선생님만 보기</span>'}
+                      </div>
+                      <h3 class="font-serif text-lg sm:text-xl font-bold text-ink leading-snug">${esc(q.text)}</h3>
+                    </div>
+                  </div>
+                  <span class="text-xl shrink-0">${ans ? ans.emoji : '＋'}</span>
+                </button>
+
+                ${isEditing ? `
+                  <div class="px-5 sm:px-6 pb-6 pt-2 border-t border-[#F0EAE0] bg-paper/30 fade-in">
+                    <form onsubmit="handleSaveAnswer(event, '${q.id}')">
+                      <label class="block text-xs font-semibold text-inkMuted mb-2">오늘의 기분 이모지 선택</label>
+                      <div class="flex flex-wrap gap-2 mb-4" id="emojiPicker_${q.id}">
+                        ${EMOJI_OPTIONS.map(em => `
+                          <button type="button" onclick="selectEmoji('${q.id}', '${em}', this)"
+                            class="emoji-btn w-11 h-11 rounded-2xl text-xl flex items-center justify-center border transition ${em === currentEmoji ? 'bg-accent/15 border-accent scale-105' : 'bg-white border-[#E2D9C8] hover:border-accent/50'}">
+                            ${em}
+                          </button>
+                        `).join('')}
+                      </div>
+                      <input type="hidden" id="selectedEmoji_${q.id}" value="${currentEmoji}" />
+
+                      <label class="block text-xs font-semibold text-inkMuted mb-1.5">나의 답변</label>
+                      <textarea id="answerText_${q.id}" rows="5" placeholder="생각나는 이야기를 자유롭게 적어보세요..."
+                        class="w-full px-4 py-2 rounded-2xl bg-white border border-[#E2D9C8] focus:border-accent focus:outline-none text-base lined-textarea resize-y" required>${ans ? esc(ans.text) : ''}</textarea>
+
+                      <div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span class="text-xs text-inkMuted">
+                          ${ans ? `마지막 저장: ${ans.updatedAt}` : '작성 후 저장 버튼을 꼭 눌러주세요.'}
+                        </span>
+                        <div class="flex gap-2">
+                          <button type="button" onclick="toggleStudentQuestion('${q.id}')" class="px-4 py-2.5 rounded-xl bg-paperDark text-ink text-sm font-medium">
+                            닫기
+                          </button>
+                          <button type="submit" class="px-6 py-2.5 rounded-xl bg-accent hover:bg-accentHover text-white text-sm font-semibold shadow-xs">
+                            저장하기
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  </div>
+                ` : (ans ? `
+                  <div class="px-5 sm:px-6 pb-5 pt-0 text-sm text-inkMuted line-clamp-2 cursor-pointer" onclick="toggleStudentQuestion('${q.id}')">
+                    ${esc(ans.text)}
+                  </div>
+                ` : '')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function toggleStudentQuestion(qId) {
+      state.activeAnswerQuestionId = state.activeAnswerQuestionId === qId ? null : qId;
+      render();
+    }
+
+    function selectEmoji(qId, emoji, btnEl) {
+      document.getElementById(`selectedEmoji_${qId}`).value = emoji;
+      const container = document.getElementById(`emojiPicker_${qId}`);
+      container.querySelectorAll('.emoji-btn').forEach(b => {
+        b.classList.remove('bg-accent/15', 'border-accent', 'scale-105');
+        b.classList.add('bg-white', 'border-[#E2D9C8]');
+      });
+      btnEl.classList.remove('bg-white', 'border-[#E2D9C8]');
+      btnEl.classList.add('bg-accent/15', 'border-accent', 'scale-105');
+    }
+
+    function handleSaveAnswer(e, qId) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const stu = getCurrentStudent();
+      const q = cls.questions.find(item => item.id === qId);
+      const text = document.getElementById(`answerText_${qId}`).value.trim();
+      const emoji = document.getElementById(`selectedEmoji_${qId}`).value;
+      if (!text) return;
+
+      const existing = cls.answers.find(a => a.questionId === qId && a.studentId === stu.id);
+      const nowStr = formatNow();
+      let savedAnswer;
+
+      if (existing) {
+        existing.text = text;
+        existing.emoji = emoji;
+        existing.updatedAt = nowStr;
+        savedAnswer = existing;
+      } else {
+        savedAnswer = {
+          id: generateId('a'),
+          questionId: qId,
+          studentId: stu.id,
+          text,
+          emoji,
+          updatedAt: nowStr,
+          isPublic: q.isPublic
+        };
+        cls.answers.push(savedAnswer);
+      }
+
+      saveData();
+      syncToGoogleSheet(cls, stu, q, savedAnswer);
+      showToast('소중한 답변이 저장되었습니다!');
+      state.activeAnswerQuestionId = null;
+      render();
+    }
+
+    function renderStudentPublicBoard(cls) {
+      const publicAnswers = cls.answers.filter(a => {
+        const q = cls.questions.find(item => item.id === a.questionId);
+        return a.isPublic || (q && q.isPublic);
+      });
+
+      if (publicAnswers.length === 0) {
+        return `
+          <div class="bg-white rounded-3xl p-10 text-center border border-[#E8E0D2]">
+            <p class="text-3xl mb-3">🔒</p>
+            <p class="font-serif text-lg font-bold mb-1">아직 공개된 이야기가 없어요</p>
+            <p class="text-sm text-inkMuted">선생님이 답변을 공개로 전환하면 이곳에서 함께 볼 수 있습니다.</p>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="grid sm:grid-cols-2 gap-4">
+          ${publicAnswers.map(a => {
+            const q = cls.questions.find(item => item.id === a.questionId);
+            const stu = cls.students.find(s => s.id === a.studentId);
+            return `
+              <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E8E0D2] shadow-xs flex flex-col justify-between gap-4">
+                <div>
+                  <p class="text-xs font-semibold text-accent mb-2">Q. ${q ? esc(q.text) : '질문'}</p>
+                  <p class="text-sm sm:text-base text-ink leading-relaxed whitespace-pre-line">${esc(a.text)}</p>
+                </div>
+                <div class="flex items-center justify-between pt-3 border-t border-[#F0EAE0] text-xs text-inkMuted">
+                  <span class="font-semibold text-ink">${stu ? `${stu.number}번 ${esc(stu.name)}` : '알 수 없음'}</span>
+                  <span class="text-lg">${a.emoji}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. 교사 관리 화면
+    // =========================================================================
+    function renderTeacherView() {
+      const cls = getCurrentClass();
+      if (!cls) return '';
+
+      return `
+        <div class="fade-in space-y-6">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+            <div class="bg-white rounded-2xl p-4 border border-[#E8E0D2]">
+              <p class="text-xs text-inkMuted mb-1">학급 코드</p>
+              <p class="text-xl font-bold tracking-wider text-accent">${esc(cls.code)}</p>
+            </div>
+            <div class="bg-white rounded-2xl p-4 border border-[#E8E0D2]">
+              <p class="text-xs text-inkMuted mb-1">등록 학생</p>
+              <p class="text-xl font-bold text-ink">${cls.students.length}명</p>
+            </div>
+            <div class="bg-white rounded-2xl p-4 border border-[#E8E0D2]">
+              <p class="text-xs text-inkMuted mb-1">등록 질문</p>
+              <p class="text-xl font-bold text-ink">${cls.questions.length}개</p>
+            </div>
+            <div class="bg-white rounded-2xl p-4 border border-[#E8E0D2]">
+              <p class="text-xs text-inkMuted mb-1">누적 답변</p>
+              <p class="text-xl font-bold text-sage">${cls.answers.length}건</p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2 bg-paperDark/70 p-1.5 rounded-2xl w-fit">
+            ${[
+              { id: 'questions', label: '📝 질문 관리' },
+              { id: 'answers', label: '💬 답변 모아보기' },
+              { id: 'students', label: '👥 학생 명단' },
+              { id: 'settings', label: '📊 구글 시트 연동' }
+            ].map(t => `
+              <button onclick="switchTeacherTab('${t.id}')"
+                class="px-4 py-2 rounded-xl text-sm font-semibold transition ${state.teacherTab === t.id ? 'bg-white text-ink shadow-xs' : 'text-inkMuted hover:text-ink'}">
+                ${t.label}
+              </button>
+            `).join('')}
+          </div>
+
+          ${state.teacherTab === 'questions' ? renderTeacherQuestionsTab(cls) : ''}
+          ${state.teacherTab === 'answers' ? renderTeacherAnswersTab(cls) : ''}
+          ${state.teacherTab === 'students' ? renderTeacherStudentsTab(cls) : ''}
+          ${state.teacherTab === 'settings' ? renderTeacherSettingsTab(cls) : ''}
+        </div>
+      `;
+    }
+
+    function switchTeacherTab(tab) {
+      state.teacherTab = tab;
+      render();
+    }
+
+    // 7-1. 질문 관리 (등록 / 수정 / 순서 이동 / 공개토글 / 삭제)
+    function renderTeacherQuestionsTab(cls) {
+      return `
+        <div class="space-y-5">
+          <form onsubmit="handleAddQuestion(event)" class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E8E0D2] shadow-xs space-y-3">
+            <label class="block text-sm font-serif font-bold text-ink">새 질문 올리기</label>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <input id="newQuestionText" type="text" placeholder="학생들에게 묻고 싶은 질문을 입력하세요"
+                class="flex-1 px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-sm sm:text-base" required />
+              <button type="submit" class="px-6 py-3 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold text-sm shrink-0">
+                + 질문 등록
+              </button>
+            </div>
+          </form>
+
+          <div class="grid gap-3">
+            ${cls.questions.length === 0 ? `
+              <div class="bg-white rounded-3xl p-8 text-center border border-[#E8E0D2] text-inkMuted text-sm">
+                등록된 질문이 없습니다. 위에서 첫 질문을 올려보세요!
+              </div>
+            ` : cls.questions.map((q, idx) => {
+              const count = cls.answers.filter(a => a.questionId === q.id).length;
+              return `
+                <div class="bg-white rounded-3xl p-5 border border-[#E8E0D2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div class="flex items-start gap-3">
+                    <div class="flex flex-col items-center gap-0.5 shrink-0">
+                      <button onclick="moveQuestion(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}
+                        class="text-[10px] leading-none px-1.5 py-0.5 rounded bg-paperDark hover:bg-[#E2D9C8] disabled:opacity-30">▲</button>
+                      <span class="w-8 h-7 rounded-lg bg-paper text-ink font-bold text-xs flex items-center justify-center">
+                        ${idx + 1}
+                      </span>
+                      <button onclick="moveQuestion(${idx}, 1)" ${idx === cls.questions.length - 1 ? 'disabled' : ''}
+                        class="text-[10px] leading-none px-1.5 py-0.5 rounded bg-paperDark hover:bg-[#E2D9C8] disabled:opacity-30">▼</button>
+                    </div>
+                    <div>
+                      <p class="font-serif font-bold text-base sm:text-lg text-ink">${esc(q.text)}</p>
+                      <p class="text-xs text-inkMuted mt-1">
+                        등록일 ${q.createdAt} · 제출 ${count} / ${cls.students.length}명
+                      </p>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button onclick="openEditQuestionModal('${q.id}')"
+                      class="px-3 py-2 rounded-xl text-xs font-semibold text-ink bg-paperDark hover:bg-[#E2D9C8] transition">
+                      수정
+                    </button>
+                    <button onclick="toggleQuestionPublic('${q.id}')"
+                      class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${q.isPublic ? 'bg-sageLight text-sage border-sage/30' : 'bg-paper text-inkMuted border-[#E2D9C8]'}">
+                      ${q.isPublic ? '🌿 전체 공개중' : '🔒 비공개'}
+                    </button>
+                    <button onclick="deleteQuestion('${q.id}')"
+                      class="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 transition">
+                      삭제
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function handleAddQuestion(e) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const text = document.getElementById('newQuestionText').value.trim();
+      if (!text) return;
+
+      const newQ = {
+        id: generateId('q'),
+        text,
+        isPublic: false,
+        createdAt: formatNow().slice(0, 10)
+      };
+      cls.questions.push(newQ);
+      saveData();
+      sendToSheet(cls, 'save_question', { classCode: cls.code, question: newQ, status: '정상', order: cls.questions.length - 1 });
+      showToast('새 질문이 등록되었습니다.');
+      render();
+    }
+
+    function openEditQuestionModal(qId) {
+      const cls = getCurrentClass();
+      const q = cls.questions.find(item => item.id === qId);
+      if (!q) return;
+      openModal(`
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-serif text-xl font-bold">질문 수정하기</h3>
+          <button onclick="closeModal()" class="text-inkMuted hover:text-ink text-xl px-2">×</button>
+        </div>
+        <form onsubmit="handleEditQuestion(event, '${q.id}')" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-inkMuted mb-1.5">질문 내용</label>
+            <textarea id="editQuestionText" rows="3"
+              class="w-full px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-base" required>${esc(q.text)}</textarea>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeModal()" class="flex-1 py-3 rounded-2xl bg-paperDark text-ink font-medium">취소</button>
+            <button type="submit" class="flex-1 py-3 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold">수정 완료</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function handleEditQuestion(e, qId) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const idx = cls.questions.findIndex(item => item.id === qId);
+      if (idx < 0) return;
+      const newText = document.getElementById('editQuestionText').value.trim();
+      if (!newText) return;
+      cls.questions[idx].text = newText;
+      saveData();
+      sendToSheet(cls, 'save_question', { classCode: cls.code, question: cls.questions[idx], status: '정상', order: idx });
+      closeModal();
+      showToast('질문이 수정되었습니다.');
+      render();
+    }
+
+    function moveQuestion(idx, dir) {
+      const cls = getCurrentClass();
+      const target = idx + dir;
+      if (target < 0 || target >= cls.questions.length) return;
+      const temp = cls.questions[idx];
+      cls.questions[idx] = cls.questions[target];
+      cls.questions[target] = temp;
+      saveData();
+      sendToSheet(cls, 'save_question', { classCode: cls.code, question: cls.questions[idx], status: '정상', order: idx });
+      sendToSheet(cls, 'save_question', { classCode: cls.code, question: cls.questions[target], status: '정상', order: target });
+      render();
+    }
+
+    function toggleQuestionPublic(qId) {
+      const cls = getCurrentClass();
+      const idx = cls.questions.findIndex(item => item.id === qId);
+      if (idx < 0) return;
+      cls.questions[idx].isPublic = !cls.questions[idx].isPublic;
+      saveData();
+      sendToSheet(cls, 'save_question', { classCode: cls.code, question: cls.questions[idx], status: '정상', order: idx });
+      showToast(cls.questions[idx].isPublic ? '이 질문의 답변이 학생들에게 공개됩니다.' : '이 질문이 비공개로 전환되었습니다.');
+      render();
+    }
+
+    function deleteQuestion(qId) {
+      const cls = getCurrentClass();
+      const targetQ = cls.questions.find(q => q.id === qId);
+      if (targetQ) {
+        sendToSheet(cls, 'save_question', { classCode: cls.code, question: targetQ, status: '삭제' });
+      }
+      cls.questions = cls.questions.filter(q => q.id !== qId);
+      cls.answers = cls.answers.filter(a => a.questionId !== qId);
+      saveData();
+      showToast('질문이 삭제되었습니다.');
+      render();
+    }
+
+    // 7-2. 답변 모아보기 (미제출자 확인 배지 포함)
+    function renderTeacherAnswersTab(cls) {
+      const filtered = state.filterQuestionId === 'all'
+        ? cls.answers
+        : cls.answers.filter(a => a.questionId === state.filterQuestionId);
+
+      // 특정 질문 선택 시 제출/미제출 학생 현황 계산
+      let submissionStatusHtml = '';
+      if (state.filterQuestionId !== 'all' && cls.students.length > 0) {
+        const submittedIds = new Set(filtered.map(a => a.studentId));
+        const submittedStudents = cls.students.filter(s => submittedIds.has(s.id));
+        const missingStudents = cls.students.filter(s => !submittedIds.has(s.id));
+        submissionStatusHtml = `
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-[#E8E0D2] space-y-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="font-bold text-sage">제출 완료 (${submittedStudents.length}명)</span>
+              <div class="flex flex-wrap gap-1.5">
+                ${submittedStudents.length > 0
+                  ? submittedStudents.map(s => `<span class="px-2.5 py-1 rounded-full bg-sageLight text-sage font-medium">${s.number}. ${esc(s.name)}</span>`).join('')
+                  : '<span class="text-inkMuted">아직 없음</span>'}
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs pt-2 border-t border-[#F0EAE0]">
+              <span class="font-bold text-accent">미제출 (${missingStudents.length}명)</span>
+              <div class="flex flex-wrap gap-1.5">
+                ${missingStudents.length > 0
+                  ? missingStudents.map(s => `<span class="px-2.5 py-1 rounded-full bg-accent/10 text-accent font-medium">${s.number}. ${esc(s.name)}</span>`).join('')
+                  : '<span class="text-sage font-semibold">🎉 모두 제출했어요!</span>'}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <select onchange="state.filterQuestionId = this.value; render();"
+              class="px-4 py-2.5 rounded-2xl bg-white border border-[#E2D9C8] text-sm font-medium focus:outline-none focus:border-accent">
+              <option value="all" ${state.filterQuestionId === 'all' ? 'selected' : ''}>전체 질문 보기</option>
+              ${cls.questions.map((q, i) => `
+                <option value="${q.id}" ${state.filterQuestionId === q.id ? 'selected' : ''}>
+                  ${i + 1}. ${esc(q.text.slice(0, 32))}${q.text.length > 32 ? '...' : ''}
+                </option>
+              `).join('')}
+            </select>
+            <div class="flex gap-2">
+              ${(cls.sheetWebhookUrl) ? `
+                <button onclick="refreshCurrentClassFromSheet()" class="px-4 py-2.5 rounded-2xl bg-sage text-white text-xs sm:text-sm font-semibold hover:opacity-90 transition">
+                  🔄 시트에서 새로고침
+                </button>
+              ` : ''}
+              <button onclick="exportToCSV()" class="px-4 py-2.5 rounded-2xl bg-ink text-white text-xs sm:text-sm font-semibold hover:bg-[#2B2722] transition">
+                📥 CSV 다운로드
+              </button>
+            </div>
+          </div>
+
+          ${submissionStatusHtml}
+
+          ${filtered.length === 0 ? `
+            <div class="bg-white rounded-3xl p-10 text-center border border-[#E8E0D2] text-inkMuted text-sm">
+              아직 제출된 답변이 없습니다.
+            </div>
+          ` : `
+            <div class="grid sm:grid-cols-2 gap-4">
+              ${filtered.map(a => {
+                const q = cls.questions.find(item => item.id === a.questionId);
+                const stu = cls.students.find(s => s.id === a.studentId);
+                return `
+                  <div class="bg-white rounded-3xl p-5 border border-[#E8E0D2] shadow-xs flex flex-col justify-between gap-4">
+                    <div>
+                      <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="text-xs font-bold text-ink bg-paperDark px-2.5 py-1 rounded-lg">
+                          ${stu ? `${stu.number}번 ${esc(stu.name)}` : '알 수 없음'}
+                        </span>
+                        <span class="text-xl">${a.emoji}</span>
+                      </div>
+                      <p class="text-xs font-semibold text-accent mb-2">Q. ${q ? esc(q.text) : '삭제된 질문'}</p>
+                      <p class="text-sm text-ink leading-relaxed whitespace-pre-line">${esc(a.text)}</p>
+                    </div>
+                    <div class="flex items-center justify-between pt-3 border-t border-[#F0EAE0]">
+                      <span class="text-[11px] text-inkMuted">${a.updatedAt}</span>
+                      <button onclick="toggleAnswerPublic('${a.id}')"
+                        class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${a.isPublic ? 'bg-sageLight text-sage border-sage/30' : 'bg-paper text-inkMuted border-[#E2D9C8]'}">
+                        ${a.isPublic ? '🌿 공개됨' : '🔒 비공개'}
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function toggleAnswerPublic(aId) {
+      const cls = getCurrentClass();
+      const a = cls.answers.find(item => item.id === aId);
+      if (!a) return;
+      a.isPublic = !a.isPublic;
+      saveData();
+      const stu = cls.students.find(s => s.id === a.studentId);
+      const q = cls.questions.find(item => item.id === a.questionId);
+      if (stu && q) syncToGoogleSheet(cls, stu, q, a);
+      showToast(a.isPublic ? '이 답변을 학급에 공개했습니다.' : '이 답변을 비공개로 전환했습니다.');
+      render();
+    }
+
+    // 7-3. 학생 명단 관리 (개별 추가 + 일괄 등록)
+    function renderTeacherStudentsTab(cls) {
+      return `
+        <div class="space-y-5">
+          <form onsubmit="handleAddStudent(event)" class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E8E0D2] shadow-xs space-y-3">
+            <div class="flex items-center justify-between">
+              <label class="block text-sm font-serif font-bold text-ink">학생 개별 추가</label>
+              <button type="button" onclick="openBulkStudentModal()" class="text-xs font-semibold text-accent hover:underline">
+                📋 명단 한 번에 붙여넣기 (일괄 등록)
+              </button>
+            </div>
+            <div class="grid sm:grid-cols-3 gap-3">
+              <input id="newStuNum" type="number" min="1" placeholder="번호 (예: 5)" value="${cls.students.length + 1}"
+                class="px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-sm" required />
+              <input id="newStuName" type="text" placeholder="이름 (예: 한지민)"
+                class="px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-sm" required />
+              <button type="submit" class="px-5 py-3 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold text-sm">
+                + 명단에 추가
+              </button>
+            </div>
+          </form>
+
+          <div class="bg-white rounded-3xl border border-[#E8E0D2] overflow-hidden">
+            <div class="px-5 py-3.5 bg-paper border-b border-[#E8E0D2] text-xs font-semibold text-inkMuted flex justify-between">
+              <span>번호 / 이름 (로그인 시 두 정보 모두 확인)</span>
+              <span>관리</span>
+            </div>
+            ${cls.students.length === 0 ? `
+              <div class="p-8 text-center text-sm text-inkMuted">등록된 학생이 없습니다.</div>
+            ` : `
+              <div class="divide-y divide-[#F0EAE0]">
+                ${cls.students.sort((a, b) => a.number - b.number).map(s => `
+                  <div class="px-5 py-3.5 flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                      <span class="w-8 h-8 rounded-xl bg-paperDark text-ink font-bold text-xs flex items-center justify-center">
+                        ${s.number}
+                      </span>
+                      <span class="font-semibold text-sm text-ink">${esc(s.name)}</span>
+                    </div>
+                    <button onclick="deleteStudent('${s.id}')" class="text-xs text-rose-600 hover:underline font-medium">
+                      삭제
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function handleAddStudent(e) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const number = Number(document.getElementById('newStuNum').value);
+      const name = document.getElementById('newStuName').value.trim();
+      if (!name) return;
+
+      if (cls.students.some(s => Number(s.number) === number && s.name === name)) {
+        showToast('이미 동일한 번호와 이름의 학생이 있습니다.', 'error');
+        return;
+      }
+
+      const newStu = { id: generateId('s'), number, name };
+      cls.students.push(newStu);
+      saveData();
+      sendToSheet(cls, 'save_student', { classCode: cls.code, student: newStu, status: '정상' });
+      showToast(`${number}번 ${name} 학생이 명단에 추가되었습니다.`);
+      render();
+    }
+
+    function openBulkStudentModal() {
+      openModal(`
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-serif text-xl font-bold">학생 명단 일괄 등록</h3>
+          <button onclick="closeModal()" class="text-inkMuted hover:text-ink text-xl px-2">×</button>
+        </div>
+        <p class="text-xs text-inkMuted mb-3 leading-relaxed">
+          한 줄에 한 명씩 입력해주세요. <strong>"번호 이름"</strong> 또는 <strong>"이름만"</strong> 붙여넣으면 자동으로 번호를 매겨줍니다. (엑셀에서 복사해 붙여넣기도 가능합니다)
+        </p>
+        <form onsubmit="handleBulkStudents(event)" class="space-y-4">
+          <textarea id="bulkStudentsText" rows="8" placeholder="예시:&#10;1 김민준&#10;2 이서윤&#10;3 박도윤&#10;또는&#10;김민준&#10;이서윤"
+            class="w-full px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-sm" required></textarea>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeModal()" class="flex-1 py-3 rounded-2xl bg-paperDark text-ink font-medium">취소</button>
+            <button type="submit" class="flex-1 py-3 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold">일괄 추가하기</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function handleBulkStudents(e) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const raw = document.getElementById('bulkStudentsText').value;
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const added = [];
+      let nextNum = cls.students.length > 0 ? Math.max(...cls.students.map(s => Number(s.number))) + 1 : 1;
+
+      for (const line of lines) {
+        const match = line.match(/^(\d+)[\s,.\t]+(.+)$/);
+        let number, name;
+        if (match) {
+          number = Number(match[1]);
+          name = match[2].trim();
+        } else {
+          number = nextNum++;
+          name = line.trim();
+        }
+        if (!name) continue;
+        if (!cls.students.some(s => Number(s.number) === number && s.name === name)) {
+          const newStu = { id: generateId('s'), number, name };
+          cls.students.push(newStu);
+          added.push(newStu);
+        }
+      }
+
+      if (added.length === 0) {
+        showToast('추가할 새로운 학생이 없습니다.', 'error');
+        return;
+      }
+
+      saveData();
+      sendToSheet(cls, 'bulk_students', { classCode: cls.code, students: added });
+      closeModal();
+      showToast(`${added.length}명의 학생이 일괄 등록되었습니다!`);
+      render();
+    }
+
+    function deleteStudent(sId) {
+      const cls = getCurrentClass();
+      const targetStu = cls.students.find(s => s.id === sId);
+      if (targetStu) {
+        sendToSheet(cls, 'save_student', { classCode: cls.code, student: targetStu, status: '삭제' });
+      }
+      cls.students = cls.students.filter(s => s.id !== sId);
+      saveData();
+      showToast('학생이 명단에서 삭제되었습니다.');
+      render();
+    }
+
+    // 7-4. 구글 시트 연동 설정 (학생 배포용 링크 생성 기능 포함)
+    function renderTeacherSettingsTab(cls) {
+      const currentUrl = cls.sheetWebhookUrl || '';
+      const basePageUrl = window.location.href.split('?')[0];
+      const studentShareUrl = currentUrl ? `${basePageUrl}?sheet=${encodeURIComponent(currentUrl)}` : '';
+
+      return `
+        <div class="bg-white rounded-3xl p-6 border border-[#E8E0D2] shadow-xs space-y-5">
+          <div>
+            <h3 class="font-serif text-lg font-bold text-ink mb-1">구글 시트(Google Sheets) 양방향 연동</h3>
+            <p class="text-sm text-inkMuted">
+              Google Apps Script로 배포한 웹 앱 URL을 아래에 입력하면, 학급 정보·학생 명단·질문 목록·답변 기록이 모두 시트(4개 탭)에 자동 저장되고 여러 태블릿에서 실시간으로 불러올 수 있습니다.
+            </p>
+          </div>
+          <form onsubmit="handleSaveSheetUrl(event)" class="space-y-3">
+            <label class="block text-xs font-semibold text-inkMuted">Apps Script Web App URL</label>
+            <input id="sheetWebhookUrl" type="url" value="${esc(currentUrl)}"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              class="w-full px-4 py-3 rounded-2xl bg-paper border border-[#E2D9C8] focus:border-accent focus:outline-none text-sm" />
+            <div class="flex flex-wrap gap-2">
+              <button type="submit" class="px-6 py-2.5 rounded-2xl bg-accent hover:bg-accentHover text-white font-semibold text-sm">
+                연동 주소 저장
+              </button>
+              <button type="button" onclick="syncAllToGoogleSheet()" class="px-5 py-2.5 rounded-2xl bg-sage hover:opacity-90 text-white font-semibold text-sm">
+                🔄 지금 전체 데이터 시트로 동기화
+              </button>
+            </div>
+          </form>
+
+          ${studentShareUrl ? `
+            <div class="p-4 rounded-2xl bg-sageLight/60 border border-sage/20 space-y-2">
+              <p class="text-xs font-bold text-sage">📱 학생 태블릿 배포용 전용 링크</p>
+              <p class="text-xs text-inkMuted">아래 링크를 학생 태블릿 즐겨찾기나 QR코드로 공유하면, 별도 설정 없이 바로 우리 반 시트와 연결됩니다.</p>
+              <div class="flex gap-2">
+                <input type="text" readonly value="${esc(studentShareUrl)}"
+                  class="flex-1 px-3 py-2 rounded-xl bg-white border border-sage/20 text-xs text-ink" />
+                <button type="button" onclick="copyShareUrl('${esc(studentShareUrl)}')"
+                  class="px-4 py-2 rounded-xl bg-sage text-white text-xs font-semibold shrink-0">
+                  복사
+                </button>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="pt-4 border-t border-[#F0EAE0] flex flex-wrap items-center justify-between gap-3">
+            <p class="text-xs text-inkMuted">
+              지금까지 쌓인 모든 답변을 엑셀에서 바로 열 수 있는 CSV 파일로 내려받을 수도 있습니다.
+            </p>
+            <button onclick="exportToCSV()" class="px-4 py-2.5 rounded-xl bg-ink text-white text-xs font-semibold">
+              📥 전체 데이터 CSV 다운로드
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function copyShareUrl(url) {
+      navigator.clipboard.writeText(url).then(() => {
+        showToast('학생 배포용 링크가 복사되었습니다!');
+      }).catch(() => {
+        showToast('복사에 실패했습니다. 직접 드래그해서 복사해주세요.', 'error');
+      });
+    }
+
+    function handleSaveSheetUrl(e) {
+      e.preventDefault();
+      const cls = getCurrentClass();
+      const url = document.getElementById('sheetWebhookUrl').value.trim();
+      cls.sheetWebhookUrl = url;
+      if (url) localStorage.setItem(SHEET_URL_KEY, url);
+      else localStorage.removeItem(SHEET_URL_KEY);
+      saveData();
+      if (url) {
+        sendToSheet(cls, 'save_class', {
+          code: cls.code,
+          name: cls.name,
+          adminPin: cls.adminPin,
+          sheetWebhookUrl: url
+        });
+      }
+      showToast('구글 시트 연동 주소가 저장되었습니다.');
+      render();
+    }
+
+    // CSV 내보내기 (UTF-8 BOM 포함으로 한글 깨짐 방지)
+    function exportToCSV() {
+      const cls = getCurrentClass();
+      const header = ['학급코드', '학생번호', '이름', '질문내용', '답변내용', '선택이모지', '제출일시', '공개여부'];
+      const rows = cls.answers.map(a => {
+        const stu = cls.students.find(s => s.id === a.studentId);
+        const q = cls.questions.find(item => item.id === a.questionId);
+        return [
+          cls.code,
+          stu ? stu.number : '',
+          stu ? stu.name : '',
+          q ? q.text : '',
+          a.text,
+          a.emoji,
+          a.updatedAt,
+          a.isPublic ? '공개' : '비공개'
+        ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(',');
+      });
+
+      const csv = '\uFEFF' + [header.join(','), ...rows].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${cls.name}_문답기록.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV 파일 다운로드를 시작합니다.');
+    }
+
+    // 초기 렌더링
+    render();
+  </script>
+</body>
+</html>
